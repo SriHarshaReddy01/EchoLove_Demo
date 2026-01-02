@@ -1,0 +1,349 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  BASIC_MEMBER
+}
+
+enum SubscriptionTier {
+  FREE
+  BASIC
+  PREMIUM
+  ENTERPRISE
+}
+
+enum ContentProcessingStatus {
+  PENDING
+  SCRAPING
+  PREPROCESSING
+  GENERATING_SCRIPT
+  SYNTHESIZING
+  UPLOADING
+  COMPLETED
+  FAILED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  EXPIRED
+  TRIALING
+}
+
+enum VoiceProvider {
+  ZYPHRA
+  ELEVENLABS
+  OPENAI
+  GOOGLE
+  SPEECHIFY
+}
+
+enum PaymentStatus {
+  SUCCEEDED
+  FAILED
+  PENDING
+  REFUNDED
+  DISPUTED
+}
+
+enum VoiceQuality {
+  STANDARD
+  PREMIUM
+}
+
+enum AudioFormat {
+  WEBM
+  OGG
+  WAV
+  MP3
+  MPEG
+  MP4
+  AAC
+}
+
+/// Types of events tracked for analytics, such as blog scraping, audio generation, etc.
+enum EventType {
+  BLOG_SCRAPE_START
+  BLOG_SCRAPE_SUCCESS
+  BLOG_SCRAPE_FAILED
+  BLOG_CLEAN_START
+  BLOG_CLEAN_SUCCESS
+  BLOG_CLEAN_FAILED
+
+  AUDIO_GENERATION_START
+  AUDIO_GENERATION_SUCCESS
+  AUDIO_GENERATION_FAILED
+
+  VOICE_PROFILE_CREATE
+  VOICE_PROFILE_UPDATE
+  VOICE_PROFILE_DELETE
+
+  AUDIO_PLAY_START
+  AUDIO_PLAY_COMPLETE
+  AUDIO_PLAY_ERROR
+  AUDIO_DOWNLOAD
+}
+
+/// Represents a user who can have multiple VoiceProfiles, Generations, etc.
+model User {
+  /// Unique identifier for each User (MongoDB _id).
+  id          String   @id @map("_id")
+  /// The user's email address.
+  email       String?
+  /// The user's username.
+  username    String?
+  /// The user's first name.
+  firstName   String?
+  /// The user's last name.
+  lastName    String?
+  /// A URL pointing to the user's avatar image.
+  avatar      String?
+  /// User's role for access control (default: BASIC_MEMBER)
+  role        UserRole @default(BASIC_MEMBER)
+  /// The user's phone number (optional).
+  phoneNumber String?
+  /// Timestamp of user creation.
+  createdAt   DateTime @default(now())
+  /// Timestamp of the last update.
+  updatedAt   DateTime @updatedAt
+
+  /// Collection of this user's voice profiles.
+  voiceProfiles VoiceProfile[]
+  /// Collection of blog posts associated with this user.
+  generations   Generation[]
+  /// Analytics events associated with this user.
+  analytics     Analytics[]
+  subscription  Subscription?
+}
+
+/// Manages user subscription details and usage limits
+model Subscription {
+  id               String             @id @default(auto()) @map("_id") @db.ObjectId
+  /// Current subscription tier
+  tier             SubscriptionTier   @default(FREE)
+  /// Current status of the subscription
+  status           SubscriptionStatus @default(ACTIVE)
+  /// When the subscription started
+  startDate        DateTime           @default(now())
+  /// When the subscription will renew/expire
+  endDate          DateTime?
+  /// External payment provider subscription ID
+  providerSubId    String?
+  /// Maximum number of voice profiles allowed
+  maxVoiceProfiles Int                @default(1)
+  /// Maximum number of blog posts allowed
+  maxGenerations   Int                @default(5)
+  /// Last billing cycle reset date
+  lastResetDate    DateTime           @default(now())
+  /// Timestamp of creation
+  createdAt        DateTime           @default(now())
+  /// Timestamp of last update
+  updatedAt        DateTime           @updatedAt
+
+  /// Payment history for this subscription
+  payments Payment[]
+
+  /// User relationship (one-to-one)
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tier, status, endDate])
+}
+
+/// Tracks payment history for subscriptions
+model Payment {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  /// Amount paid in cents/smallest currency unit
+  amount        Int
+  /// Currency code (USD, EUR, etc.)
+  currency      String        @default("USD")
+  /// Payment provider (Stripe, PayPal, etc.)
+  provider      String
+  /// Provider's transaction ID
+  transactionId String
+  /// Payment status (succeeded, failed, etc.)
+  status        PaymentStatus
+  /// Additional payment metadata
+  metadata      Json?
+  /// Timestamp of payment
+  paymentDate   DateTime      @default(now())
+  /// Timestamp of creation
+  createdAt     DateTime      @default(now())
+
+  /// Subscription relationship
+  subscriptionId String       @db.ObjectId
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([paymentDate, status])
+}
+
+/// Stores basic file metadata for objects hosted in Cloudflare R2 (or other S3-like storage).
+model MediaFile {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  /// The name of the file (e.g., "sample.mp3").
+  fileName    String
+  /// The public or internal URL where this file can be accessed.
+  fileSize    Int?
+  /// The bucket name where the file is stored.
+  bucket      String
+  /// The unique key/path of the file within the bucket.
+  key         String
+  /// The content type (MIME type) of the file.
+  contentType String?
+  /// Optional metadata for the file (can store custom properties).
+  metadata    Json?
+  /// ETag for the file (used for caching and version control).
+  etag        String?
+  /// Timestamp of file creation.
+  createdAt   DateTime @default(now())
+  /// Timestamp of the last update.
+  updatedAt   DateTime @updatedAt
+
+  /// Created/updated auditing fields.
+  createdBy String?
+  updatedBy String?
+
+  /// (Optional) A many-to-many style reference if a single MediaFile can be linked to multiple voice profiles.
+  voiceProfiles VoiceProfile[]
+  /// (Optional) A many-to-many style reference if a single MediaFile can be linked to multiple blog posts.
+  generations   Generation[]
+}
+
+/// A custom voice profile, which may belong to a user. Stores provider info, sample URLs, etc.
+model VoiceProfile {
+  id             String        @id @default(auto()) @map("_id") @db.ObjectId
+  /// Human-readable name for the voice profile (e.g. "John's AI Voice").
+  name           String
+  /// Optional description (purpose, notes, etc.).
+  description    String?
+  /// A URL or path pointing to a sample audio file for the profile.
+  audioSampleUrl String?
+  /// Which provider is used to host/serve this voice.
+  provider       VoiceProvider @default(SPEECHIFY)
+  /// Optionally references a unique voice ID given by the provider.
+  voiceId        String?
+  /// Indicates if this is a system default voice profile available to all users
+  isDefault      Boolean       @default(false)
+  /// Timestamp of profile creation.
+  createdAt      DateTime      @default(now())
+  /// Timestamp of the last update.
+  updatedAt      DateTime      @updatedAt
+
+  /// Ties the profile to its owning user.
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  /// Links an optional MediaFile record that stores more advanced file metadata.
+  mediaFileId String?    @db.ObjectId
+  mediaFile   MediaFile? @relation(fields: [mediaFileId], references: [id])
+
+  /// Created/updated auditing fields.
+  createdBy   String
+  updatedBy   String?
+  generations Generation[]
+
+  @@index([userId, createdAt])
+}
+
+/// Represents an external blog post, possibly scraped and cleaned for audio generation.
+model Generation {
+  id String @id @default(auto()) @map("_id") @db.ObjectId
+
+  /// The URL from which this blog was originally scraped.
+  originalUrl String
+
+  /// Content metadata
+  /// Title of the blog post
+  title          String?
+  description    String?
+  tags           String[]
+  /// Source platform info (e.g. "Medium", "Substack").
+  sourcePlatform String?
+  /// Language of the content
+  language       String?
+  /// Duration of audio in seconds
+  duration       Int?
+  /// Number of times this content has been played
+  playbackCount  Int      @default(0)
+
+  /// Open Graph metadata
+  /// Title extracted from open-graph metadata
+  ogTitle         String?
+  /// Description extracted from open-graph metadata
+  ogDescription   String?
+  /// Open-graph image URL extracted from the original blog post
+  ogImageUrl      String?
+  /// Author name from metadata
+  ogAuthor        String?
+  /// Published date from metadata
+  ogPublishedDate DateTime?
+
+  /// Content processing
+  /// Extracted raw text after scraping. Can be very large.
+  extractedText        String?                 @db.String
+  /// Cleaned final text to be used for audio generation. Can be very large.
+  cleanedText          String?                 @db.String
+  /// Generated script for audio narration
+  script               String?                 @db.String
+  /// Overall status of the blog post through the pipeline.
+  status               ContentProcessingStatus @default(PENDING)
+  /// Unique ID for tracking the processing run
+  runId                String                  @unique
+  /// Details of any errors encountered during processing
+  errorDetails         String?
+  /// Processing duration in milliseconds (time taken for generation)
+  processingDurationMs Int?
+  /// Specific time taken for audio synthesis in milliseconds
+  synthesisTimeMs      Int?
+  /// Voice provider used for synthesis (e.g., "zyphra", "speechify", etc.)
+  voiceProvider        String?
+
+  /// Timestamps
+  /// Timestamp of blog post creation in the DB.
+  createdAt DateTime @default(now())
+  /// Timestamp of the last update.
+  updatedAt DateTime @updatedAt
+
+  /// Relationships
+  /// Links the blog post to its creator/owner.
+  userId         String
+  user           User         @relation(fields: [userId], references: [id])
+  /// Voice profile used for narration
+  voiceProfileId String       @db.ObjectId
+  voiceProfile   VoiceProfile @relation(fields: [voiceProfileId], references: [id])
+  /// Links an optional MediaFile record for the blog post (e.g., audio file).
+  mediaFileId    String?      @db.ObjectId
+  mediaFile      MediaFile?   @relation(fields: [mediaFileId], references: [id])
+  /// Analytics records tied to this blog post (e.g. viewing or listening events).
+  analytics      Analytics[]
+
+  @@index([userId])
+}
+
+/// Tracks various lifecycle events for blog posts, voice profiles, or audio (e.g., scraping, cleaning, playback).
+model Analytics {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  /// Type of event (e.g. BLOG_SCRAPE_SUCCESS, AUDIO_PLAY_START, etc.).
+  eventType EventType
+  /// Any additional metadata relevant to the event.
+  metadata  Json?
+  /// Timestamp of this event being logged.
+  createdAt DateTime  @default(now())
+
+  /// Optional references for user, audio, or blog post involved in the event.
+  userId       String?
+  user         User?       @relation(fields: [userId], references: [id])
+  audioId      String?     @db.ObjectId
+  generationId String?     @db.ObjectId
+  generation   Generation? @relation(fields: [generationId], references: [id])
+
+  @@index([eventType, createdAt])
+}

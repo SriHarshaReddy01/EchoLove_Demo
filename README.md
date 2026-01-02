@@ -22,5 +22,5 @@ Frontend structure:
 ![FE structure](https://github.com/user-attachments/assets/9b4c9fd2-5d95-4662-ac8b-947eca3014da)
 
 
-Blog2Voice demonstrates a sophisticated implementation of content transformation using modern web technologies and AI services. The clear separation between the processing engine and web application provides flexibility while maintaining a cohesive user experience.
+Echolove demonstrates a sophisticated implementation of content transformation using modern web technologies and AI services. The clear separation between the processing engine and web application provides flexibility while maintaining a cohesive user experience.
 The system architecture balances performance, scalability, and maintainability, making it well-suited for growth and feature expansion.
